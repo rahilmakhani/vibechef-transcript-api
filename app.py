@@ -1,5 +1,6 @@
 from flask import Flask, request, jsonify
 from youtube_transcript_api import YouTubeTranscriptApi
+from youtube_transcript_api._transcripts import TranscriptsDisabled, NoTranscriptFound
 import re
 
 app = Flask(__name__)
@@ -22,78 +23,70 @@ def get_transcript():
     try:
         data = request.get_json()
         url = data.get('url', '')
-        
+
         if not url:
             return jsonify({
                 'success': False,
                 'error': 'URL is required'
             }), 400
-        
+
         video_id = extract_video_id(url)
-        
+
         if not video_id:
             return jsonify({
                 'success': False,
                 'error': 'Invalid YouTube URL'
             }), 400
-        
+
         print(f'Fetching transcript for: {video_id}')
-        
-        # Try English first then any language
+
+        # New API usage
+        ytt_api = YouTubeTranscriptApi()
+
         try:
-            transcript_list = \
-                YouTubeTranscriptApi.get_transcript(
-                    video_id,
-                    languages=['en', 'en-US', 'en-GB']
-                )
+            fetched = ytt_api.fetch(
+                video_id,
+                languages=['en', 'en-US', 'en-GB', 'hi']
+            )
         except Exception:
-            # Try any available language
-            transcript_list = \
-                YouTubeTranscriptApi.get_transcript(
-                    video_id
-                )
-        
-        # Join all text
+            # Try without language filter
+            fetched = ytt_api.fetch(video_id)
+
+        # Convert to plain text
         transcript = ' '.join([
-            item['text']
-            for item in transcript_list
+            snippet.text for snippet in fetched
         ])
-        
+
         # Clean up
         transcript = re.sub(r'\[.*?\]', '', transcript)
         transcript = re.sub(r'\s+', ' ', transcript)
         transcript = transcript.strip()
-        
+
         print(f'Transcript length: {len(transcript)}')
-        
+
         return jsonify({
             'success': True,
             'transcript': transcript,
             'length': len(transcript)
         })
-        
-    except Exception as e:
-        print(f'Error: {str(e)}')
-        
-        error_msg = str(e)
-        
-        if 'No transcripts' in error_msg:
-            return jsonify({
-                'success': False,
-                'error': 'This video has no captions. '
-                         'Please try another video.'
-            }), 404
-            
-        if 'disabled' in error_msg:
-            return jsonify({
-                'success': False,
-                'error': 'Captions are disabled '
-                         'for this video.'
-            }), 404
-        
+
+    except TranscriptsDisabled:
         return jsonify({
             'success': False,
-            'error': error_msg
+            'error': 'Captions are disabled for this video.'
+        }), 404
+
+    except NoTranscriptFound:
+        return jsonify({
+            'success': False,
+            'error': 'No transcript found for this video.'
+        }), 404
+
+    except Exception as e:
+        print(f'Error: {str(e)}')
+        return jsonify({
+            'success': False,
+            'error': str(e)
         }), 500
 
 @app.route('/health', methods=['GET'])
